@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-24
+
 ### Fixed
 
 - ⌃⌥⌘F and ⌃⌥⌘D no longer resize windows while Stage Manager is off and **Only with Stage Manager** is on; the popup says "Stage Manager is off" instead
