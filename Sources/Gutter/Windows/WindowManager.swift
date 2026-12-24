@@ -34,7 +34,7 @@ final class WindowManager: ObservableObject {
     }
 
     private let prefs = Preferences.shared
-    private var observers: [pid_t: AXObserver] = [:]
+    private var observers: [pid_t: (app: NSRunningApplication, observer: AXObserver)] = [:]
     private var observing = false
     private var statusTimer: Timer?
     /// The display each known window was last seen on, per app.
@@ -54,7 +54,7 @@ final class WindowManager: ObservableObject {
         }
         nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            MainActor.assumeIsolated { self?.stopObserving(app.processIdentifier) }
+            MainActor.assumeIsolated { self?.stopObserving(app) }
         }
         nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -124,15 +124,15 @@ final class WindowManager: ObservableObject {
     // MARK: - Observing apps
 
     private func observe(_ app: NSRunningApplication, justLaunched: Bool, attempt: Int = 0) {
-        let pid = app.processIdentifier
-        guard observing, app.activationPolicy == .regular, pid != getpid(), observers[pid] == nil else { return }
-
-        var created: AXObserver?
-        guard AXObserverCreate(pid, axCallback, &created) == .success, let observer = created else { return }
+        guard observing, app.activationPolicy == .regular, app.processIdentifier != getpid() else { return }
+        let pid = processID(of: app)
+        if let pid, observers[pid] != nil { return }
 
         let refcon = Unmanaged.passUnretained(self).toOpaque()
-        let result = AXObserverAddNotification(observer, AXUIElementCreateApplication(pid), kAXWindowCreatedNotification as CFString, refcon)
-        guard result == .success else {
+        var created: AXObserver?
+        guard let pid, AXObserverCreate(pid, axCallback, &created) == .success, let observer = created,
+              AXObserverAddNotification(observer, AXUIElementCreateApplication(pid), kAXWindowCreatedNotification as CFString, refcon) == .success
+        else {
             // Freshly launched apps often aren't ready to be observed yet; retry for a few seconds.
             if attempt < 10 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -143,7 +143,7 @@ final class WindowManager: ObservableObject {
         }
         AXObserverAddNotification(observer, AXUIElementCreateApplication(pid), kAXWindowMovedNotification as CFString, refcon)
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
-        observers[pid] = observer
+        observers[pid] = (app, observer)
 
         if justLaunched {
             // The first window of a new app may have appeared before the observer was attached.
@@ -157,9 +157,21 @@ final class WindowManager: ObservableObject {
         }
     }
 
+    /// The app's process, also when macOS reports none for it.
+    private func processID(of app: NSRunningApplication) -> pid_t? {
+        ProcessLookup.processID(reported: app.processIdentifier, executablePath: app.executableURL?.path) {
+            NSRunningApplication(processIdentifier: $0) == app
+        }
+    }
+
+    /// Finds the observer by app: an app that has quit may no longer have a process ID to look up.
+    private func stopObserving(_ app: NSRunningApplication) {
+        observers.filter { $0.value.app == app }.keys.forEach(stopObserving)
+    }
+
     private func stopObserving(_ pid: pid_t) {
         windowDisplays[pid] = nil
-        guard let observer = observers.removeValue(forKey: pid) else { return }
+        guard let observer = observers.removeValue(forKey: pid)?.observer else { return }
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
 
@@ -204,7 +216,7 @@ final class WindowManager: ObservableObject {
 
     /// Records the window's display, and asks to hear when it closes so the entry can be dropped.
     private func remember(_ window: AXUIElement, pid: pid_t, display: String) {
-        if windowDisplays[pid]?[window] == nil, let observer = observers[pid] {
+        if windowDisplays[pid]?[window] == nil, let observer = observers[pid]?.observer {
             AXObserverAddNotification(observer, window, kAXUIElementDestroyedNotification as CFString,
                                       Unmanaged.passUnretained(self).toOpaque())
         }
@@ -276,8 +288,8 @@ final class WindowManager: ObservableObject {
         var fitted = 0
         for app in NSWorkspace.shared.runningApplications
         where app.activationPolicy == .regular && !app.isHidden && app.processIdentifier != getpid() {
-            if isExcluded(app) { continue }
-            for window in windows(of: app.processIdentifier) where fit(window) {
+            guard !isExcluded(app), let pid = processID(of: app) else { continue }
+            for window in windows(of: pid) where fit(window) {
                 fitted += 1
             }
         }
@@ -289,7 +301,8 @@ final class WindowManager: ObservableObject {
         guard accessibilityGranted else { return .needsAccess }
         let name = app.localizedName ?? "This app"
         guard !isExcluded(app) else { return .excluded(app: name) }
-        let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        guard let pid = processID(of: app) else { return .noWindow(app: name) }
+        let axApp = AXUIElementCreateApplication(pid)
         guard let window = element(axApp, kAXFocusedWindowAttribute) ?? element(axApp, kAXMainWindowAttribute) else {
             return .noWindow(app: name)
         }
