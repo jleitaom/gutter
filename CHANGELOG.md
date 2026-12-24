@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Fixed
 
 - ⌃⌥⌘F and ⌃⌥⌘D no longer resize windows while Stage Manager is off and **Only with Stage Manager** is on; the popup says "Stage Manager is off" instead
+- Discord windows are now fitted. macOS doesn't report a process ID for apps that start the way Discord does, so Gutter finds it itself
 
 ## [0.3.1] - 2026-10-30
 
