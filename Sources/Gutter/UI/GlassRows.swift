@@ -14,6 +14,7 @@ struct GlassGroup<Content: View>: View {
         VStack(spacing: 0) { content() }
             .padding(.horizontal, 14)
             .background(fill, in: shape)
+            .clipShape(shape) // rows slide in and out from under the edge
             .overlay(shape.strokeBorder(.white.opacity(colorScheme == .dark ? 0.06 : 0.5), lineWidth: 0.5))
     }
 

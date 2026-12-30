@@ -39,6 +39,8 @@ final class WindowManager: ObservableObject {
     private var statusTimer: Timer?
     /// The display each known window was last seen on, per app.
     private var windowDisplays: [pid_t: [AXUIElement: String]] = [:]
+    /// Carries out the moves, one per app.
+    private var movers: [pid_t: WindowMover<WindowElement>] = [:]
     /// Pending display checks for windows being dragged, so each drag is handled once it settles.
     private var pendingMoveChecks: [AXUIElement: DispatchWorkItem] = [:]
 
@@ -171,6 +173,7 @@ final class WindowManager: ObservableObject {
 
     private func stopObserving(_ pid: pid_t) {
         windowDisplays[pid] = nil
+        movers[pid] = nil
         guard let observer = observers.removeValue(forKey: pid)?.observer else { return }
         CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
     }
@@ -232,7 +235,8 @@ final class WindowManager: ObservableObject {
 
     fileprivate func windowCreated(_ window: AXUIElement) {
         guard shouldAutoFit(window) else { return }
-        // Apps often set their own saved frame right after creating a window, so apply twice.
+        // Apps often set their own saved frame right after creating a window, so apply twice. The second
+        // does nothing when the window is already in place.
         for delay in [0.05, 0.4] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.fit(window) }
         }
@@ -326,21 +330,24 @@ final class WindowManager: ObservableObject {
         AXUIElementGetPid(window, &pid)
         defer { remember(window, pid: pid, display: screen.displayUUID) }
 
-        // While it's on, some apps (Chrome, Electron) animate the resize slowly; pause it meanwhile.
-        let app = AXUIElementCreateApplication(pid)
-        let enhanced = bool(app, Self.enhancedUserInterface) == true
-        if enhanced { AXUIElementSetAttributeValue(app, Self.enhancedUserInterface as CFString, kCFBooleanFalse) }
-        defer { if enhanced { AXUIElementSetAttributeValue(app, Self.enhancedUserInterface as CFString, kCFBooleanTrue) } }
-
-        // Position, size, position: avoids the window being clamped when it grows past the screen edge.
-        setPosition(window, target.origin)
-        setSize(window, target.size)
-        setPosition(window, target.origin)
+        mover(for: pid).move(WindowElement(element: window), to: target,
+                             duration: animates ? Motion.resizeDuration : 0,
+                             framesPerSecond: screen.maximumFramesPerSecond)
         return true
     }
 
-    /// Set by assistive apps such as VoiceOver.
-    private static let enhancedUserInterface = "AXEnhancedUserInterface"
+    /// Whether windows glide to their new frame. Never with Reduce Motion or VoiceOver on.
+    private var animates: Bool {
+        let workspace = NSWorkspace.shared
+        return prefs.animateResizing && !workspace.accessibilityDisplayShouldReduceMotion && !workspace.isVoiceOverEnabled
+    }
+
+    private func mover(for pid: pid_t) -> WindowMover<WindowElement> {
+        if let mover = movers[pid] { return mover }
+        let mover = WindowMover<WindowElement>(pid: pid)
+        movers[pid] = mover
+        return mover
+    }
 
     /// The display's margins (limited to its size), minus the left gap when the Stage Manager strip is hidden.
     func effectiveMargins(for screen: NSScreen) -> Margins {
@@ -395,29 +402,7 @@ final class WindowManager: ObservableObject {
     }
 
     private func frame(of window: AXUIElement) -> CGRect? {
-        var position: CFTypeRef?, size: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &position) == .success,
-              AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success,
-              let position, let size,
-              CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
-        var origin = CGPoint.zero, extent = CGSize.zero
-        AXValueGetValue(position as! AXValue, .cgPoint, &origin)
-        AXValueGetValue(size as! AXValue, .cgSize, &extent)
-        return CGRect(origin: origin, size: extent)
-    }
-
-    private func setPosition(_ window: AXUIElement, _ point: CGPoint) {
-        var point = point
-        if let value = AXValueCreate(.cgPoint, &point) {
-            AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
-        }
-    }
-
-    private func setSize(_ window: AXUIElement, _ size: CGSize) {
-        var size = size
-        if let value = AXValueCreate(.cgSize, &size) {
-            AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
-        }
+        WindowElement(element: window).frame
     }
 }
 

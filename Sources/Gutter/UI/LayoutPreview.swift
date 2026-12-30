@@ -15,7 +15,7 @@ struct LayoutPreview: View {
     /// How close (in points) to the edge a drag must start, or the pointer must be, to grab it.
     private static let grabDistance: CGFloat = 16
 
-    @State private var wallpaper: CGImage?
+    @ObservedObject private var wallpapers = Wallpapers.shared
     @State private var draggingEdge: Bool?
     @State private var hoveringEdge = false
     @Environment(\.colorScheme) private var colorScheme
@@ -134,15 +134,12 @@ struct LayoutPreview: View {
             @unknown default: break
             }
         }
-        .task(id: screen?.displayUUID) {
-            guard let screen, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return }
-            wallpaper = await Task.detached { Self.thumbnail(of: url) }.value
-        }
+        .onAppear { wallpapers.refresh() }
     }
 
     @ViewBuilder
     private var wallpaperView: some View {
-        if let wallpaper {
+        if let screen, let wallpaper = wallpapers.images[screen.displayUUID] {
             Image(decorative: wallpaper, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
@@ -151,8 +148,33 @@ struct LayoutPreview: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
+}
 
-    /// Decodes a small version of the wallpaper so opening the panel stays instant.
+/// Small versions of every display's wallpaper, loaded ahead of time so the panel opens with
+/// them already in place.
+final class Wallpapers: ObservableObject {
+    static let shared = Wallpapers()
+
+    /// Keyed by `NSScreen.displayUUID`.
+    @Published private(set) var images: [String: CGImage] = [:]
+    private var urls: [String: URL] = [:]
+
+    /// Loads the wallpapers that changed since the last time.
+    func refresh() {
+        for screen in NSScreen.screens {
+            let display = screen.displayUUID
+            guard let url = NSWorkspace.shared.desktopImageURL(for: screen), urls[display] != url else { continue }
+            urls[display] = url
+            Task {
+                let image = await Task.detached { Self.thumbnail(of: url) }.value
+                // Skip if it changed again meanwhile.
+                guard urls[display] == url else { return }
+                images[display] = image
+                if image == nil { urls[display] = nil } // couldn't be read; try again next time
+            }
+        }
+    }
+
     nonisolated private static func thumbnail(of url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options = [

@@ -13,6 +13,8 @@ final class Preferences: ObservableObject {
     @Published var refitOnDisplayChange: Bool { didSet { defaults.set(refitOnDisplayChange, forKey: "refitOnDisplayChange") } }
     @Published var hotKeyEnabled: Bool { didSet { defaults.set(hotKeyEnabled, forKey: "hotKeyEnabled") } }
     @Published var fitAllHotKeyEnabled: Bool { didSet { defaults.set(fitAllHotKeyEnabled, forKey: "fitAllHotKeyEnabled") } }
+    /// Glide windows to their new frame instead of jumping there.
+    @Published var animateResizing: Bool { didSet { defaults.set(animateResizing, forKey: "animateResizing") } }
     /// Show what a shortcut fitted in a popup under the menu bar icon.
     @Published var shortcutPopup: Bool { didSet { defaults.set(shortcutPopup, forKey: "shortcutPopup") } }
 
@@ -38,6 +40,7 @@ final class Preferences: ObservableObject {
             "refitOnDisplayChange": true,
             "hotKeyEnabled": true,
             "fitAllHotKeyEnabled": true,
+            "animateResizing": true,
             "shortcutPopup": true,
             "leftMargin": 200.0,
             "topMargin": 0.0,
@@ -51,6 +54,7 @@ final class Preferences: ObservableObject {
         refitOnDisplayChange = defaults.bool(forKey: "refitOnDisplayChange")
         hotKeyEnabled = defaults.bool(forKey: "hotKeyEnabled")
         fitAllHotKeyEnabled = defaults.bool(forKey: "fitAllHotKeyEnabled")
+        animateResizing = defaults.bool(forKey: "animateResizing")
         shortcutPopup = defaults.bool(forKey: "shortcutPopup")
         leftMargin = defaults.double(forKey: "leftMargin")
         topMargin = defaults.double(forKey: "topMargin")

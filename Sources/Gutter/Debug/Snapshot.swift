@@ -39,6 +39,15 @@ enum Snapshot {
             return true
         }
 
+        if args.contains("--motion-test") {
+            MotionTest.run()
+            return true
+        }
+        if let index = args.firstIndex(of: "--motion-window"), index + 1 < args.count {
+            MotionTest.showWindow(delay: Double(args[index + 1]) ?? 0)
+            return true
+        }
+
         if args.contains("--popup-test") {
             // Shows the real popup under the menu bar icon and prints where both are.
             let controller = StatusItemController()
