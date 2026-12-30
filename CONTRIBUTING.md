@@ -13,7 +13,8 @@ Thanks for helping out!
     shortcut (`HotKey.swift`), update checks through Sparkle (`Updater.swift`, inactive in
     `swift run` builds, which have no `SUFeedURL`), the hidden main menu that makes ⌘, and ⌘W
     work in Settings (`MainMenu.swift`), and version, icon and login item helpers (`AppInfo.swift`)
-  - `Windows/`: Accessibility observers and window fitting (`WindowManager.swift`)
+  - `Windows/`: Accessibility observers and window fitting (`WindowManager.swift`), and reading and
+    moving a window through the Accessibility API (`WindowElement.swift`)
   - `MenuBar/`: the menu bar icon and right-click menu (`StatusItemController.swift`), the glass
     panel it opens (`GlassPanel.swift`), the panel's content (`MenuView.swift`), and the popup
     after a shortcut (`ShortcutPopup.swift`)
@@ -24,7 +25,8 @@ Thanks for helping out!
   - `Debug/`: `--snapshot`, `--panel-test` and `--menu-test`, compiled into debug builds only
 - `Sources/GutterKit/` holds the window-fitting math (margins, coordinates, which display a
   window is on, where it goes) with no AppKit state, so it can be unit tested. Put new geometry
-  there, not in `WindowManager.swift`.
+  there, not in `WindowManager.swift`. It also holds the animations' durations and curve
+  (`Motion.swift`) and the engine that glides windows into place (`WindowMover.swift`).
 - The app target builds in Swift 6 mode with the main actor as its default isolation, since it's
   all UI. Accessibility, Carbon and notification callbacks already arrive on the main thread and
   enter the main actor with `MainActor.assumeIsolated`. Mark slow work `nonisolated` and run it off
@@ -44,6 +46,7 @@ Thanks for helping out!
   to an image, and `swift run Gutter --panel-test` opens the real panel and checks its size, and
   `swift run Gutter --menu-test` prints the right-click menu. `--snapshot out.png --popup` renders every
   shortcut popup, and `--popup-test` shows the real one under the menu bar icon.
+  `--motion-test` checks the panel's animation, and the window one if the build has Accessibility access.
 
 ## Tests
 
@@ -65,6 +68,9 @@ Window behavior depends on real apps and displays, so check these by hand with
 - [ ] With Stage Manager off and "Only with Stage Manager" on, new windows are left alone.
 - [ ] Moving a window to another display fits it to that display's gap.
 - [ ] ⌃⌥⌘F fits the frontmost window, ⌃⌥⌘D fits every window, a popup under the menu bar icon says what each fitted, and "Fit all windows" reports a count.
+- [ ] ⌃⌥⌘F glides Safari, Chrome and a slow app into place, on every display; grabbing the title bar
+      stops it, and with Reduce Motion on they jump.
+- [ ] The panel opens on press; clicking the icon again closes it, also on a second display.
 - [ ] An app in "Never resize" is left alone.
 - [ ] With an app paused (`kill -STOP <pid>`), "Fit all windows" returns within a second and the
       panel stays responsive (`kill -CONT <pid>` afterwards).

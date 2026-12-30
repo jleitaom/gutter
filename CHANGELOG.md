@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Windows glide to their new frame instead of jumping there. Apps that redraw too slowly still jump, and so does everything while Reduce Motion or VoiceOver is on. Turn it off with **Animate resizing** in Settings
+
+### Changed
+
+- The panel drops in from the menu bar icon as soon as you press it, its height follows the content smoothly, and clicking the icon while it closes opens it again
+- Fitting windows no longer holds up the panel when an app is slow to respond
+
 ## [0.3.2] - 2026-12-24
 
 ### Fixed

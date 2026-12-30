@@ -8,8 +8,10 @@ final class StatusItemController: NSObject {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = GlassPanel()
     private let shortcutPopup = ShortcutPopup()
-    private var hostingView: NSHostingView<AnyView>?
+    private var hosting: NSHostingController<AnyView>?
     private var outsideClickMonitor: Any?
+    /// When a click outside the panel last closed it.
+    private var outsideClickTime: TimeInterval = 0
     private var cancellables = Set<AnyCancellable>()
 
     override init() {
@@ -22,15 +24,22 @@ final class StatusItemController: NSObject {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { [weak self] size in
                 self?.panel.resize(to: size)
             }
-        let hosting = NSHostingView(rootView: AnyView(content))
-        hostingView = hosting
-        panel.setContent(hosting)
+            // Hang from the top of the view, which is taller than the panel; the default is centered.
+            .frame(maxHeight: .infinity, alignment: .top)
+        let hosting = NSHostingController(rootView: AnyView(content))
+        hosting.sizingOptions = [] // the panel decides
+        self.hosting = hosting
+        panel.setContent(hosting.view)
         panel.onCancel = { [weak self] in self?.closePanel() }
+        // Do the slow parts of the first open now: laying out the content and loading the wallpapers.
+        panel.prepare(size: contentSize)
+        Wallpapers.shared.refresh()
 
         if let button = statusItem.button {
             button.target = self
             button.action = #selector(statusItemClicked)
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            // On press, like the system's own menus.
+            button.sendAction(on: [.leftMouseDown, .rightMouseUp])
             button.setAccessibilityLabel("Gutter")
         }
 
@@ -43,7 +52,10 @@ final class StatusItemController: NSObject {
         let event = NSApp.currentEvent
         if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
             showContextMenu()
-        } else if panel.isVisible && panel.alphaValue > 0 {
+        } else if let event, abs(event.timestamp - outsideClickTime) < 0.1 {
+            // This same press was also seen as a click outside the panel, and has closed it.
+            return
+        } else if panel.isOpen {
             closePanel()
         } else {
             showPanel()
@@ -170,7 +182,7 @@ final class StatusItemController: NSObject {
     /// Says what a shortcut did, under the menu bar icon, unless the popup is turned off or the
     /// panel is open (it covers the same spot).
     func showShortcutReport(_ report: FitReport) {
-        guard Preferences.shared.shortcutPopup, !(panel.isVisible && panel.alphaValue > 0) else { return }
+        guard Preferences.shared.shortcutPopup, !panel.isOpen else { return }
         var anchor: NSRect?
         if let button = statusItem.button, let window = button.window {
             anchor = window.convertToScreen(button.convert(button.bounds, to: nil))
@@ -192,21 +204,31 @@ final class StatusItemController: NSObject {
 
     /// The SwiftUI content's natural size, measured fresh each time.
     private var contentSize: CGSize {
-        guard let hostingView else { return .zero }
-        hostingView.layoutSubtreeIfNeeded()
-        return hostingView.fittingSize
+        guard let hosting else { return .zero }
+        hosting.view.layoutSubtreeIfNeeded()
+        // Offered no height, the content takes just what it needs.
+        return hosting.sizeThatFits(in: CGSize(width: CGFloat.infinity, height: 0))
     }
 
     private func showPanel() {
         guard let button = statusItem.button, let buttonWindow = button.window else { return }
         let anchor = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         panel.show(below: anchor, on: buttonWindow.screen, size: contentSize)
+        DispatchQueue.main.async { Wallpapers.shared.refresh() } // in case one changed
         button.highlight(true)
+        // The button drops its highlight when the mouse is released, so put it back after that.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.panel.isOpen else { return }
+                self.statusItem.button?.highlight(true)
+            }
+        }
 
         // Clicks in other apps close the panel. The panel can be shown while already open
         // (reopening Gutter from Spotlight), so replace any monitor instead of adding a second.
         if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
-        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            self?.outsideClickTime = event.timestamp
             self?.closePanel()
         }
     }
@@ -219,6 +241,10 @@ final class StatusItemController: NSObject {
         return (window.convertToScreen(button.convert(button.bounds, to: nil)), shortcutPopup.frame)
     }
 
+    /// The panel, for `--motion-test`.
+    var debugPanel: GlassPanel { panel }
+    func debugClosePanel() { closePanel() }
+
     /// Opens the panel and returns its frame, for `--panel-test`.
     func debugOpenPanel() -> NSRect {
         showPanel()
@@ -227,7 +253,7 @@ final class StatusItemController: NSObject {
     #endif
 
     private func closePanel() {
-        guard panel.isVisible else { return }
+        guard panel.isOpen else { return }
         panel.dismiss()
         statusItem.button?.highlight(false)
         if let monitor = outsideClickMonitor {

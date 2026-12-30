@@ -115,6 +115,11 @@ struct SettingsView: View {
             }
             .help("Fit windows again when you move them to another display, or when displays are connected or disconnected.")
             Divider()
+            Row(icon: "wand.and.rays", title: "Animate resizing") {
+                SmallSwitch(title: "Animate resizing", isOn: $prefs.animateResizing)
+            }
+            .help("Glide windows into place. Apps that redraw slowly jump instead, and so does everything while Reduce Motion is on.")
+            Divider()
             shortcutRow(icon: "macwindow", title: "Fit window", keys: "⌃⌥⌘F",
                         inUse: manager.hotKeyInUse, isOn: $prefs.hotKeyEnabled)
             Divider()
